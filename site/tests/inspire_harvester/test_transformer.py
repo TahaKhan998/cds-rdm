@@ -14,7 +14,10 @@ from edtf.parser.grammar import ParseException
 from cds_rdm.committee_approval_enrollments.models import CommitteeApprovalEnrollment
 from cds_rdm.inspire_harvester.logger import Logger
 from cds_rdm.inspire_harvester.transform.context import MetadataSerializationContext
-from cds_rdm.inspire_harvester.transform.mappers.article import ArticleFilesMapper
+from cds_rdm.inspire_harvester.transform.mappers.article import (
+    ArticleDescriptionMapper,
+    ArticleFilesMapper,
+)
 from cds_rdm.inspire_harvester.transform.mappers.basic_metadata import (
     AdditionalDescriptionsMapper,
     AdditionalTitlesMapper,
@@ -33,6 +36,9 @@ from cds_rdm.inspire_harvester.transform.mappers.contributors import (
     CreatibutorsMapper,
 )
 from cds_rdm.inspire_harvester.transform.mappers.custom_fields import ImprintMapper
+from cds_rdm.inspire_harvester.transform.mappers.preprint import (
+    PreprintDescriptionMapper,
+)
 from cds_rdm.inspire_harvester.transform.mappers.files import FilesMapper
 from cds_rdm.inspire_harvester.transform.mappers.identifiers import (
     DOIMapper,
@@ -1207,6 +1213,68 @@ def test_transform_additional_descriptions_public_notes(running_app):
             "type": {"id": "technical-info"},
         }
     ]
+
+
+def test_article_description_prefers_non_arxiv(running_app):
+    """Article primary abstract skips arXiv when a publisher abstract exists."""
+    src_record = {
+        "metadata": {
+            "abstracts": [
+                {"value": "arXiv abstract", "source": "arXiv"},
+                {"value": "Publisher abstract", "source": "Springer"},
+            ]
+        }
+    }
+    ctx = MetadataSerializationContext(
+        resource_type=ResourceType.ARTICLE, inspire_id="1"
+    )
+    assert (
+        ArticleDescriptionMapper().map_value(src_record, ctx, Logger(inspire_id="1"))
+        == "Publisher abstract"
+    )
+
+
+def test_additional_descriptions_excludes_primary(running_app):
+    """Additional abstracts must not repeat the selected primary abstract."""
+    src_record = {
+        "metadata": {
+            "abstracts": [
+                {"value": "arXiv abstract", "source": "arXiv"},
+                {"value": "Publisher abstract", "source": "Springer"},
+            ]
+        }
+    }
+    ctx = MetadataSerializationContext(
+        resource_type=ResourceType.ARTICLE, inspire_id="1"
+    )
+    result = AdditionalDescriptionsMapper().map_value(
+        src_record, ctx, Logger(inspire_id="1")
+    )
+    abstract_texts = [
+        item["description"]
+        for item in result
+        if (item.get("type") or {}).get("id") == "abstract"
+    ]
+    assert abstract_texts == ["arXiv abstract"]
+
+
+def test_preprint_description_prefers_arxiv(running_app):
+    """Preprint primary abstract prefers arXiv over other sources."""
+    src_record = {
+        "metadata": {
+            "abstracts": [
+                {"value": "Publisher abstract", "source": "Springer"},
+                {"value": "arXiv abstract", "source": "arXiv"},
+            ]
+        }
+    }
+    ctx = MetadataSerializationContext(
+        resource_type=ResourceType.PREPRINT, inspire_id="1"
+    )
+    assert (
+        PreprintDescriptionMapper().map_value(src_record, ctx, Logger(inspire_id="1"))
+        == "arXiv abstract"
+    )
 
 
 def test_transform_files(running_app):

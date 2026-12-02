@@ -81,10 +81,11 @@ class ArticleDescriptionMapper(MapperBase):
 
     def map_value(self, src_record, ctx, logger):
         """Mapping of abstracts."""
+        from cds_rdm.inspire_harvester.transform.mappers.abstracts import (
+            select_primary_abstract,
+        )
+        from cds_rdm.inspire_harvester.transform.resource_types import ResourceType
+
         src_metadata = src_record.get("metadata", {})
         abstracts = src_metadata.get("abstracts", [])
-        for abstract in abstracts:
-            source = abstract.get("source", "").lower()
-            if source and source not in ["arxiv", "cds"]:
-                return abstract["value"]
-            return abstracts[0]["value"]
+        return select_primary_abstract(abstracts, ResourceType.ARTICLE)

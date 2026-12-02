@@ -19,6 +19,7 @@ from cds_rdm.inspire_harvester.update.fields.identifiers import (
     RelatedIdentifiersUpdate,
 )
 from cds_rdm.inspire_harvester.update.fields.metadata import (
+    AdditionalDescriptionsUpdate,
     PublicationDateUpdate,
     ThesisPublicationDateUpdate,
 )
@@ -36,9 +37,7 @@ UPDATE_STRATEGY_CONFIG = {
     "metadata.subjects": ListOfDictAppendUniqueUpdate(key_field="subject"),
     "metadata.languages": ListOfDictAppendUniqueUpdate(key_field="id"),
     "metadata.description": OverwriteFieldUpdate(),
-    "metadata.additional_descriptions": ListOfDictAppendUniqueUpdate(
-        key_field="description"
-    ),
+    "metadata.additional_descriptions": AdditionalDescriptionsUpdate(),
     "metadata.title": OverwriteFieldUpdate(),
     "metadata.rights": OverwriteFieldUpdate(),
     "custom_fields.thesis:thesis": ThesisFieldUpdate(),
