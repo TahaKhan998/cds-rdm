@@ -23,10 +23,16 @@ import PropTypes from "prop-types";
  * Custom SearchBar component with run selector
  */
 const SearchBarComponent = ({ updateQueryState, currentQueryState }) => {
-  // Get runs from data attributes
-  const domContainer = document.getElementById("invenio-search-config");
-  const runs = JSON.parse(domContainer?.dataset.harvesterRuns || "[]");
-  const defaultRun = JSON.parse(domContainer?.dataset.defaultRun || "null");
+  // Parse once — re-parsing on every render made `runs`/`defaultRun` new
+  // references each time, so the effect below re-fired and re-ran the search
+  // (which jumps the page back to the top when closing View changes).
+  const { runs, defaultRun } = React.useMemo(() => {
+    const domContainer = document.getElementById("invenio-search-config");
+    return {
+      runs: JSON.parse(domContainer?.dataset.harvesterRuns || "[]"),
+      defaultRun: JSON.parse(domContainer?.dataset.defaultRun || "null"),
+    };
+  }, []);
 
   const { sortOptions, sortOrderDisabled } = useContext(SearchConfigurationContext);
 
@@ -69,7 +75,7 @@ const SearchBarComponent = ({ updateQueryState, currentQueryState }) => {
       executeSearch(defaultRun, "");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentQueryState, runs, defaultRun]);
+  }, [currentQueryState.queryString, runs, defaultRun]);
 
   const onRunChange = (e, { value }) => {
     setActiveRunId(value || null);
