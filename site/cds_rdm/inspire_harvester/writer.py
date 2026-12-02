@@ -267,20 +267,28 @@ class InspireWriter(BaseWriter):
                 )
                 if should_update_files:
                     self._publish_new_version(version_record, version, logger)
-                    logger.warning(
-                        "New record version created. "
-                        f"| details: resource_type={incoming_resource_type}"
+                    logger.debug(
+                        "Published version for resource type. "
+                        f"| details: resource_type={incoming_resource_type}, "
+                        f"record={version_record.id}"
                     )
                 else:
-                    self._publish_edit(version_record.id, version, logger)
-                    logger.info(
-                        f"Edited {version_record.id} for resource type {incoming_resource_type}"
+                    # Avoid the "Success: Record … updated" line here — one
+                    # INSPIRE entry can touch several versions; the summary
+                    # count is per entry, so keep a single success log below.
+                    self._publish_edit(
+                        version_record.id, version, logger, log_success=False
+                    )
+                    logger.debug(
+                        "Edited version for resource type. "
+                        f"| details: resource_type={incoming_resource_type}, "
+                        f"record={version_record.id}"
                     )
             else:
                 from_type = record.data["metadata"]["resource_type"]["id"]
                 self._publish_new_version(record, version, logger)
-                logger.warning(
-                    "New record version created for additional resource type. "
+                logger.debug(
+                    "Published new version for additional resource type. "
                     f"| details: from={from_type}, to={incoming_resource_type}"
                 )
 
@@ -296,16 +304,10 @@ class InspireWriter(BaseWriter):
         from_type = record.data["metadata"]["resource_type"]["id"]
         to_type = update_metadata["metadata"]["resource_type"]["id"]
         self._publish_new_version(record, update_metadata, logger)
-        if from_type != to_type:
-            logger.warning(
-                "New record version created because resource type changed. "
-                f"| details: from={from_type}, to={to_type}"
-            )
-        else:
-            logger.warning(
-                "New record version created. "
-                f"| details: resource_type={to_type}"
-            )
+        logger.info(
+            f"Success: Record {record.id} updated and published. "
+            f"| details: resource_type={to_type}, from={from_type}"
+        )
 
     def _publish_new_version(self, record, update_metadata, logger):
         """Create and publish a new version with updated metadata and synced files."""
@@ -331,6 +333,7 @@ class InspireWriter(BaseWriter):
         record_pid,
         update_metadata,
         logger,
+        log_success=True,
     ):
         """Apply a metadata-only or metadata+file update to the current version."""
         logger.debug("Create draft for metadata update")
@@ -339,7 +342,8 @@ class InspireWriter(BaseWriter):
         draft = self.drafts.update(draft, update_metadata)
         self.file_sync.sync(draft, draft, update_metadata, logger, import_files=False)
         self.drafts.publish(draft.id, logger)
-        logger.info(f"Success: Record {record_pid} updated and published.")
+        if log_success:
+            logger.info(f"Success: Record {record_pid} updated and published.")
 
     @hlog
     def _create_record(

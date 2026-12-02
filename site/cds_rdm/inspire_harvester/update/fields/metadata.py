@@ -8,14 +8,103 @@
 """Field update strategies for core metadata fields."""
 
 import copy
+import re
 
 import dateparser
 
 from cds_rdm.inspire_harvester.transform.resource_types import ResourceType
 from cds_rdm.inspire_harvester.update.engine import UpdateConflict, UpdateResult
 from cds_rdm.inspire_harvester.update.field import FieldUpdateBase
-from cds_rdm.inspire_harvester.update.fields.base import OverwriteFieldUpdate
+from cds_rdm.inspire_harvester.update.fields.base import (
+    ListOfDictAppendUniqueUpdate,
+    OverwriteFieldUpdate,
+)
 from cds_rdm.inspire_harvester.utils import get_path, set_path
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _normalize_abstract_text(value):
+    """Normalize abstract text for duplicate comparison."""
+    if not value:
+        return ""
+    text = _HTML_TAG_RE.sub(" ", str(value))
+    return _WHITESPACE_RE.sub(" ", text).strip().casefold()
+
+
+def _meeting_key(item):
+    """Prefer inspire cnum; fall back to title."""
+    for ident in item.get("identifiers") or []:
+        if ident.get("scheme") == "inspire" and ident.get("identifier"):
+            return ident["identifier"]
+    return item.get("title")
+
+
+class AdditionalDescriptionsUpdate(ListOfDictAppendUniqueUpdate):
+    """Append unique additional descriptions, skipping the primary abstract.
+
+    After ``metadata.description`` has been overwritten, drop any incoming
+    abstract entry that matches that description (exact or normalized) so
+    updates don't pile on a second copy of the same abstract.
+    """
+
+    def __init__(self):
+        """Match additional descriptions on their description text."""
+        super().__init__(key_field="description")
+
+    def update(self, current, incoming, path, ctx):
+        """Filter out abstracts that duplicate the primary description."""
+        description = get_path(current, "metadata.description")
+        normalized_primary = _normalize_abstract_text(description)
+        inc_list = get_path(incoming, path) or []
+        filtered = []
+        for item in inc_list:
+            if (item.get("type") or {}).get("id") != "abstract":
+                filtered.append(item)
+                continue
+            text = item.get("description")
+            if text == description or _normalize_abstract_text(text) == normalized_primary:
+                continue
+            filtered.append(item)
+
+        # Temporarily view filtered incoming via a shallow wrapper dict.
+        filtered_incoming = copy.deepcopy(incoming)
+        set_path(filtered_incoming, path, filtered)
+        return super().update(current, filtered_incoming, path, ctx)
+
+
+class MeetingUpdate(ListOfDictAppendUniqueUpdate):
+    """Merge meetings by inspire cnum; upgrade degraded title fallbacks."""
+
+    def __init__(self):
+        """Key on inspire cnum when present, otherwise title."""
+        super().__init__(
+            key_field="title",
+            key_func=_meeting_key,
+            enrich_existing=True,
+        )
+
+    def _deep_fill_missing(self, base, inc):
+        """Fill missing fields and replace cnum/acronym-only titles."""
+        out = super()._deep_fill_missing(base, inc)
+        cnum = next(
+            (
+                ident.get("identifier")
+                for ident in (base.get("identifiers") or [])
+                if ident.get("scheme") == "inspire"
+            ),
+            None,
+        )
+        degraded = {t for t in (cnum, base.get("acronym")) if t}
+        incoming_title = inc.get("title")
+        if (
+            base.get("title") in degraded
+            and incoming_title
+            and incoming_title not in degraded
+        ):
+            out["title"] = copy.deepcopy(incoming_title)
+        return out
 
 
 class ThesisPublicationDateUpdate(OverwriteFieldUpdate):

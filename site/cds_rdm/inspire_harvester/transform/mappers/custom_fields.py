@@ -7,13 +7,23 @@
 
 """INSPIRE to CDS harvester module."""
 
+import time
 from dataclasses import dataclass
 from datetime import date
 
 import requests
 
+from cds_rdm.inspire_harvester.transform.mappers.config import (
+    INSPIRE_CORRECTION_MATERIALS,
+)
 from cds_rdm.inspire_harvester.transform.mappers.mapper import MapperBase
 from cds_rdm.inspire_harvester.utils import get_vocabulary_exact
+
+# Successful conference fetches only. Failures are not cached so a later
+# paper in the same run can retry after a transient 429/5xx.
+_CONFERENCE_CACHE = {}
+_CONFERENCE_MAX_RETRIES = 3
+_CONFERENCE_RETRY_DELAY = 2
 
 
 @dataclass(frozen=True)
@@ -116,15 +126,43 @@ class ConferenceMapper(MapperBase):
 
     def _fetch_conference(self, url, logger):
         """Fetch the INSPIRE conference metadata, ``None`` on failure."""
-        try:
-            response = requests.get(url, timeout=self.timeout)
-            response.raise_for_status()
-            return response.json().get("metadata", {})
-        except (requests.RequestException, ValueError) as e:
-            logger.warning(
-                f"Could not fetch INSPIRE conference. | details: url={url}, error={e}"
-            )
-            return None
+        cached = _CONFERENCE_CACHE.get(url)
+        if cached is not None:
+            return cached
+
+        last_error = None
+        for attempt in range(1, _CONFERENCE_MAX_RETRIES + 1):
+            try:
+                response = requests.get(url, timeout=self.timeout)
+                if response.status_code in (429, 500, 502, 503, 504):
+                    last_error = f"HTTP {response.status_code}"
+                    retry_after = response.headers.get("Retry-After")
+                    delay = (
+                        int(retry_after)
+                        if retry_after and retry_after.isdigit()
+                        else _CONFERENCE_RETRY_DELAY * attempt
+                    )
+                    logger.warning(
+                        "INSPIRE conference fetch retrying. "
+                        f"| details: url={url}, attempt={attempt}, "
+                        f"status={response.status_code}, delay={delay}"
+                    )
+                    time.sleep(delay)
+                    continue
+                response.raise_for_status()
+                metadata = response.json().get("metadata", {}) or {}
+                _CONFERENCE_CACHE[url] = metadata
+                return metadata
+            except (requests.RequestException, ValueError, TypeError) as e:
+                last_error = e
+                if attempt < _CONFERENCE_MAX_RETRIES:
+                    time.sleep(_CONFERENCE_RETRY_DELAY * attempt)
+                    continue
+
+        logger.warning(
+            f"Could not fetch INSPIRE conference. | details: url={url}, error={last_error}"
+        )
+        return None
 
     def _map_conference(self, pub_info, logger):
         """Build a meeting entry out of one ``publication_info`` item."""
@@ -176,3 +214,52 @@ class ConferenceMapper(MapperBase):
             if meeting:
                 meetings.append(meeting)
         return meetings or None
+
+
+@dataclass(frozen=True)
+class JournalMapper(MapperBase):
+    """Mapper for journal publication info (``journal:journal``)."""
+
+    id = "custom_fields.journal:journal"
+
+    def map_value(self, src_record, ctx, logger):
+        """Map journal fields from INSPIRE ``publication_info``."""
+        src_metadata = src_record.get("metadata", {})
+        candidates = []
+        for pub_info in src_metadata.get("publication_info", []):
+            material = (pub_info.get("material") or "").lower()
+            if material in INSPIRE_CORRECTION_MATERIALS:
+                continue
+            if not pub_info.get("journal_title"):
+                continue
+            candidates.append(pub_info)
+
+        if not candidates:
+            return None
+
+        # Prefer the publication entry when present; otherwise first with a title.
+        pub_info = next(
+            (
+                item
+                for item in candidates
+                if (item.get("material") or "").lower() in ("", "publication")
+            ),
+            candidates[0],
+        )
+
+        out = {"title": pub_info["journal_title"]}
+        if pub_info.get("journal_volume"):
+            out["volume"] = str(pub_info["journal_volume"])
+        if pub_info.get("journal_issue"):
+            out["issue"] = str(pub_info["journal_issue"])
+
+        page_start = pub_info.get("page_start")
+        page_end = pub_info.get("page_end")
+        if page_start and page_end:
+            out["pages"] = f"{page_start}-{page_end}"
+        elif page_start:
+            out["pages"] = str(page_start)
+        elif pub_info.get("artid"):
+            out["pages"] = str(pub_info["artid"])
+
+        return out

@@ -233,14 +233,13 @@ class DescriptionMapper(MapperBase):
 
     def map_value(self, src_record, ctx, logger):
         """Mapping of abstracts."""
+        from cds_rdm.inspire_harvester.transform.mappers.abstracts import (
+            select_primary_abstract,
+        )
+
         src_metadata = src_record.get("metadata", {})
         abstracts = src_metadata.get("abstracts", [])
-        for abstract in abstracts:
-            source = abstract.get("source", "").lower()
-            if source and source in ["arxiv", "cds"]:
-                return abstract["value"]
-        if abstracts:
-            return abstracts[0]["value"]
+        return select_primary_abstract(abstracts, getattr(ctx, "resource_type", None))
 
 
 @dataclass(frozen=True)
@@ -251,19 +250,25 @@ class AdditionalDescriptionsMapper(MapperBase):
 
     def map_value(self, src_record, ctx, logger):
         """Mapping of additional descriptions."""
+        from cds_rdm.inspire_harvester.transform.mappers.abstracts import (
+            select_primary_abstract,
+        )
+
         src_metadata = src_record.get("metadata", {})
         abstracts = src_metadata.get("abstracts", [])
         additional_descriptions = []
 
-        if len(abstracts) > 1:
-            seen_abstracts = [abstracts[0]["value"]]
-            for x in abstracts[1:]:
-                new_abstract = x["value"]
-                if new_abstract not in seen_abstracts:
-                    seen_abstracts.append(new_abstract)
-                    additional_descriptions.append(
-                        {"description": new_abstract, "type": {"id": "abstract"}}
-                    )
+        primary = select_primary_abstract(
+            abstracts, getattr(ctx, "resource_type", None)
+        )
+        seen_abstracts = {primary} if primary else set()
+        for abstract in abstracts:
+            value = abstract.get("value")
+            if value and value not in seen_abstracts:
+                seen_abstracts.add(value)
+                additional_descriptions.append(
+                    {"description": value, "type": {"id": "abstract"}}
+                )
 
         # TODO move it to book resource?
         book_series = src_metadata.get("book_series", [])
@@ -300,14 +305,16 @@ class SubjectsMapper(MapperBase):
         src_metadata = src_record.get("metadata", {})
         keywords = src_metadata.get("keywords", [])
         mapped_subjects = []
+        seen = set()
         for keyword in keywords:
             value = keyword.get("value")
-            if value:
-                mapped_subjects.append(
-                    {
-                        "subject": value,
-                    }
-                )
+            if not value:
+                continue
+            key = value.strip().casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            mapped_subjects.append({"subject": value})
 
         return mapped_subjects
 

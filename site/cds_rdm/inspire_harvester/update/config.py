@@ -19,9 +19,17 @@ from cds_rdm.inspire_harvester.update.fields.identifiers import (
     RelatedIdentifiersUpdate,
 )
 from cds_rdm.inspire_harvester.update.fields.metadata import (
+    AdditionalDescriptionsUpdate,
+    MeetingUpdate,
     PublicationDateUpdate,
     ThesisPublicationDateUpdate,
 )
+
+
+def _subject_key(item):
+    """Case-insensitive subject identity."""
+    return (item.get("subject") or "").strip().casefold()
+
 
 UPDATE_STRATEGY_CONFIG = {
     # fields not included in the strategy raise error on update attempt
@@ -33,18 +41,21 @@ UPDATE_STRATEGY_CONFIG = {
     "metadata.identifiers": IdentifiersFieldUpdate(),
     "metadata.related_identifiers": RelatedIdentifiersUpdate(),
     "metadata.publication_date": ThesisPublicationDateUpdate(),
-    "metadata.subjects": ListOfDictAppendUniqueUpdate(key_field="subject"),
+    "metadata.subjects": ListOfDictAppendUniqueUpdate(
+        key_field="subject", key_func=_subject_key
+    ),
     "metadata.languages": ListOfDictAppendUniqueUpdate(key_field="id"),
     "metadata.description": OverwriteFieldUpdate(),
-    "metadata.additional_descriptions": ListOfDictAppendUniqueUpdate(
-        key_field="description"
-    ),
+    "metadata.additional_descriptions": AdditionalDescriptionsUpdate(),
     "metadata.title": OverwriteFieldUpdate(),
     "metadata.rights": OverwriteFieldUpdate(),
     "custom_fields.thesis:thesis": ThesisFieldUpdate(),
     "custom_fields.cern:accelerators": ListOfDictAppendUniqueUpdate(key_field="id"),
     "custom_fields.cern:experiments": ListOfDictAppendUniqueUpdate(key_field="id"),
-    "custom_fields.meeting:meeting": ListOfDictAppendUniqueUpdate(key_field="title"),
+    "custom_fields.meeting:meeting": MeetingUpdate(),
+    "custom_fields.journal:journal": PreferCurrentMergeDictUpdate(
+        keep_incoming_keys=["title", "volume", "issue", "pages"]
+    ),
     # "custom_fields.cern:beams": IgnoreFieldUpdate(),
 }
 
